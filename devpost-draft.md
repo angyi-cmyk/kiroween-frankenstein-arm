@@ -9,9 +9,7 @@
 - **Track:** Frankenstein
 - **Repo:** https://github.com/angyi-cmyk/kiroween-frankenstein-arm
 - **Live demo:** https://angyi-cmyk.github.io/kiroween-frankenstein-arm/
-- **Demo video:** [FILL IN — YouTube link after upload]
-  (file: `~/workspace/kiroween/demo-video/roboarm-nl-demo.mp4`, 45 seconds,
-  1280×800, screen recording of the live app running two real commands)
+- **Demo video:** https://www.youtube.com/watch?v=yqp3rMwlHyI (uploaded 2026-11-23 20:57, Public, channel TONG12 NIE, 0:46)
 
 ---
 
@@ -39,8 +37,15 @@ You type one English sentence — for example
 it in 3D: it solves the inverse kinematics for the target, moves to the
 object, closes the gripper, carries the object, and sets it down. Other
 supported forms: "grab the blue cylinder", "move the green cube to the
-table", "place it on the shelf" (the pronoun resolves to the held or
-last-mentioned object), "reset" / "home".
+table", "stack the red cube on the green cube" (the arm picks the red
+cube and rests it centred on top of the green cube), "place it on the
+green cube" (the pronoun resolves to the held or last-mentioned
+object), "reset" / "home".
+
+A **▶ Demo** button runs a five-command sequence through the same
+command queue — stack the red cube on the green cube, move the blue
+cylinder to the shelf, grab the yellow sphere, place it on the table,
+reset — so a judge can see the full range of behaviour in one click.
 
 Nothing is a canned animation. Every motion is computed live:
 
@@ -52,12 +57,13 @@ Nothing is a canned animation. Every motion is computed live:
   scan that finds the feasible pitch closest to straight down.
 - **Live readouts** — joint angles J0–J3, end-effector x/y/z, gripper
   state and held object, updated every frame.
-- **In-page self-test** — 20 checks (FK vs scene graph, IK round-trip on
-  all five objects plus the shelf, 10 parser cases) run on load and
-  report pass/fail in the UI.
+- **In-page self-test** — 22 checks (FK vs scene graph, IK round-trip on
+  all five objects plus the shelf, 14 parser cases including the stack
+  grammar) run on load and report pass/fail in the UI.
 
-The page also has one-click example commands, orbit/zoom/pan camera,
-Stop and Reset, and a "Commands are in English only" note.
+The page also has one-click example commands, a one-click Demo
+sequence, orbit/zoom/pan camera, Stop and Reset, and a "Commands are
+in English only" note.
 
 ### How we built it
 
@@ -77,10 +83,11 @@ Built end-to-end with **Kiro** spec-driven development, using the
    unpkg CDN, no build step, no server, no API keys — so it deploys
    straight to GitHub Pages.
 3. **Verification.** Headless Chromium (Playwright): zero console
-   errors, 20/20 self-tests, and end-to-end commands confirmed by
+   errors, 22/22 self-tests, and end-to-end commands confirmed by
    measured object positions — "pick up the red cube and place it on
    the shelf" ends with the red cube at exactly (0.90, 0.56, 0.30) m,
-   on the shelf.
+   on the shelf, and "stack the red cube on the green cube" ends with
+   the red cube at (−0.75, 0.33, −0.15) m, centred on the green cube.
 
 ### Challenges we ran into
 
@@ -118,8 +125,6 @@ caught them.
 ### What's next
 
 - Chinese-language commands (the parser is English-only today).
-- More objects, obstacles, and multi-step instructions ("stack the red
-  cube on the green cube").
 - A second arm for hand-off tasks.
 
 ---

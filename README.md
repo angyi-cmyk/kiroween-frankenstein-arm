@@ -13,7 +13,7 @@ kinematics, not a canned animation.
 ## Live demo
 
 > **GitHub Pages:** `https://angyi-cmyk.github.io/kiroween-frankenstein-arm/`
-> *(Live once the repo is pushed and GitHub Pages is enabled on the `main` branch.)*
+> *(Live since Nov 23, 2026 — deployed from the `master` branch.)*
 
 ---
 
@@ -42,6 +42,7 @@ access to fetch it on first load (or use a local cache).
 | Pan | Right-click drag |
 | Run a command | Type in the input box and press **Run** or Enter |
 | One-click examples | Click any chip under "Examples" |
+| Run the demo sequence | **▶ Demo** button — five scripted commands through the same queue |
 | Stop motion | **Stop** button |
 | Return arm home | **Reset** button |
 
@@ -59,12 +60,19 @@ pick up the <color> <shape> and place it on the <target>
 move the <color> <shape> to the <target>
 place / put the <color> <shape> on the <target>
 place it on the <target>        ← "it" = held or last-mentioned object
+stack the <color> <shape> on the <color> <shape>
+place / put / move the <color> <shape> on the <color> <shape>
+place / put it on the <color> <shape>
 reset  /  home  /  go home
 ```
 
 **Colors:** red, blue, green, yellow, orange  
 **Shapes:** cube / box / block, cylinder, sphere / ball  
-**Targets:** shelf, table
+**Targets:** shelf, table, or another object (stacking)
+
+Stacking places the moved object centred on top of the target object.
+Simplification: if you later move an object that has something stacked on
+it, the upper object is left floating where it was (no re-settling).
 
 ---
 
@@ -84,8 +92,8 @@ using the `kiro-cli` agent:
    kept in `build-log-kiro-impl.txt`.
 
 3. **Verification** — Each iteration was verified with a local HTTP server and headless
-   Chromium (Playwright): zero console errors, in-page self-test (FK ≤1 mm, IK ≤5 mm,
-   10 parser cases), and two end-to-end commands confirmed by object position checks.
+   Chromium (Playwright): zero console errors, in-page self-test — 22 checks (FK ≤1 mm,
+   IK ≤5 mm, 14 parser cases), and end-to-end commands confirmed by object position checks.
 
 ---
 
@@ -100,10 +108,11 @@ Everything lives in `index.html` — one `<script type="module">` block containi
 | `forwardKinematics(j)` | Pure function: joint angles → gripper tip position |
 | `inverseKinematics(P, φ)` | Analytic: bearing → yaw, wrist-centre offset, 2-link planar IK |
 | `ikFeasible(P)` | Scans gripper pitch for a valid IK solution closest to straight-down |
-| `parseCommand(text, state)` | Regex grammar: pick/place forms, pronoun resolution, reset |
-| `buildPickSteps / buildPlaceSteps` | Waypoint sequences with IK at each point |
+| `parseCommand(text, state)` | Regex grammar: pick/place/stack forms, pronoun resolution, reset |
+| `buildPickSteps / buildPlaceSteps` | Waypoint sequences with IK at each point (shelf, table or object targets) |
 | Animation loop | `requestAnimationFrame`, smoothstep interpolation, object re-parenting |
-| Self-test | FK vs scene graph (≤1 mm), IK round-trip (≤5 mm), 10 parser cases |
+| Demo sequence | `▶ Demo` button: five deferred-parse commands through the same queue |
+| Self-test | FK vs scene graph (≤1 mm), IK round-trip (≤5 mm), 14 parser cases |
 
 ---
 

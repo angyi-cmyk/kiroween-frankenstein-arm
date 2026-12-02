@@ -146,6 +146,7 @@
       cylinder</em>, <em>yellow sphere</em>. Say <em>reset</em> to park the arm.
     </div>
     <div class="btnrow">
+      <button class="ghost" id="demo">▶ Demo</button>
       <button class="ghost" id="stop">Stop</button>
       <button class="ghost" id="reset">Reset</button>
     </div>
@@ -196,8 +197,14 @@ const OBJECTS = [
   { id:'yellow-sphere',   label:'yellow sphere',  shape:'sphere',   color:'#f0bc00', x:0.85,  z:-0.35, half:0.11, r:0.11 },
   { id:'orange-cylinder', label:'orange cylinder',shape:'cylinder',color:'#e87c00', x:0.10,  z:0.60,  half:0.11, h:0.22, r:0.11 }
 ];
+// Per-object resting state (updated on every release):
+//   restCenterY — current centre height at rest (0.11 table, 0.56 shelf,
+//                 targetTopY + 0.11 when stacked on another object)
+//   support     — 'table' | 'shelf' | <object id> | null while held
+// (initialised after TABLE_REST_Y below)
 const SHELF = { x:0.90, z:0.30, top:0.45, label:'the shelf', restY:0.56 }; // restY = top + half
 const TABLE_REST_Y = 0.11; // table top(0) + object half-height
+OBJECTS.forEach(o=>{ o.restCenterY = TABLE_REST_Y; o.support = 'table'; });
 
 /* ============================================================= Renderer / scene */
 const viewport = document.getElementById('viewport');
@@ -472,7 +479,17 @@ function parseCommand(text, state){
   let m;
   // (4) reset / home
   if (/^(reset|home|go home)$/.test(s)) return { action:'reset' };
-  // (3) place/put it on/onto [the] target
+  // (3d) place/put it on the COLOR SHAPE (two-word object target, pronoun)
+  m = s.match(/^(place|put) it (on|onto) the (\w+) (\w+)$/);
+  if (m){
+    const ref = findObject(m[3], m[4]);
+    if (!ref) return parseError(`place "it" on "${m[3]} ${m[4]}" (unknown target object)`);
+    const obj = state.held || state.lastMentioned;
+    if (!obj) return { action:'error', message:'Nothing is held to place. Pick something up first.' };
+    if (obj === ref) return parseError(`place the ${obj.label} on itself`);
+    return { action:'place', object:obj, target:{ kind:'object', ref } };
+  }
+  // (3) place/put it on/onto [the] target (single word: shelf/table)
   m = s.match(/^(place|put) it (on|onto)( the)? (\w+)$/);
   if (m){
     const tgt = targetWord(m[4]);
@@ -481,7 +498,19 @@ function parseCommand(text, state){
     if (!obj) return { action:'error', message:'Nothing is held to place. Pick something up first.' };
     return { action:'place', object:obj, target:tgt };
   }
-  // (2) place/put/move the COLOR SHAPE on/onto/to [the] target
+  // (2b) stack/place/put/move the COLOR SHAPE on/onto the COLOR SHAPE (object target)
+  m = s.match(/^(stack|place|put|move) the (\w+) (\w+) (on|onto) the (\w+) (\w+)$/);
+  if (m){
+    const obj = findObject(m[2], m[3]);
+    const ref = findObject(m[5], m[6]);
+    if (!obj && !ref) return parseError(`stack "${m[2]} ${m[3]}" on "${m[5]} ${m[6]}" (unknown objects)`);
+    if (!obj) return parseError(`stack on "${m[5]} ${m[6]}" (unknown object "${m[2]} ${m[3]}")`);
+    if (!ref) return parseError(`stack the ${obj.label} on "${m[5]} ${m[6]}" (unknown target object)`);
+    if (obj === ref) return parseError(`stack the ${obj.label} on itself`);
+    if (state.held === ref) return parseError(`stack the ${obj.label} on the ${ref.label} (target is held by the gripper)`);
+    return { action:'pickplace', object:obj, target:{ kind:'object', ref } };
+  }
+  // (2) place/put/move the COLOR SHAPE on/onto/to [the] target (single word)
   m = s.match(/^(place|put|move) the (\w+) (\w+) (on|onto|to)( the)? (\w+)$/);
   if (m){
     const obj = findObject(m[2], m[3]);
@@ -538,23 +567,29 @@ function graspObject(o){
   // parent the object to the gripper, preserving world transform
   gripperGroup.attach(o.mesh);
   state.held = o;
+  o.support = null; // held in the air, resting on nothing
 }
 function releaseObjectTo(target){
   // detach to scene (preserve world transform) then snap onto target surface
   const o = state.held;
   if (!o) return;
   scene.attach(o.mesh);
-  let restY, rx, rz;
-  if (target.kind==='shelf'){ restY = SHELF.restY; rx = SHELF.x; rz = SHELF.z; }
-  else { restY = TABLE_REST_Y; rx = o.homeX; rz = o.homeZ; }
+  let restY, rx, rz, support;
+  if (target.kind==='shelf'){ restY = SHELF.restY; rx = SHELF.x; rz = SHELF.z; support = 'shelf'; }
+  else if (target.kind==='object'){ restY = target.restY; rx = target.x; rz = target.z; support = target.ref.id; }
+  else { restY = TABLE_REST_Y; rx = o.homeX; rz = o.homeZ; support = 'table'; }
   o.mesh.position.set(rx, restY, rz);
   o.mesh.rotation.set(0,0,0);
-  o.x = rx; o.z = rz; // update live position for re-parsing / reach
+  o.x = rx; o.z = rz;          // update live position for re-parsing / reach
+  o.restCenterY = restY;       // resting state for later stacking
+  o.support = support;
 }
 function releaseInPlace(){
   const o = state.held; if (!o) return;
   scene.attach(o.mesh); // stays where it was (in place)
   o.x = o.mesh.position.x; o.z = o.mesh.position.z;
+  o.restCenterY = o.mesh.position.y; // current height is the new rest height
+  o.support = null;
 }
 
 function buildStepsFor(cmd){
@@ -601,10 +636,21 @@ function buildPickSteps(o){
 }
 
 function buildPlaceSteps(o, targetName){
-  const target = (targetName==='shelf')
-    ? { kind:'shelf', x:SHELF.x, z:SHELF.z, label:SHELF.label, restY:SHELF.restY }
-    : { kind:'table', x:o.homeX, z:o.homeZ, label:'the table', restY:TABLE_REST_Y };
-  const placeTipY = target.restY + FINGER_REACH; // gripper tip (palm) above object centre
+  // targetName may be a string ('shelf' | 'table') or a target object descriptor
+  // {kind:'object', ref} from the stack/place-on-object parser rules.
+  let target;
+  if (typeof targetName === 'object' && targetName !== null && targetName.kind === 'object'){
+    // stack on another object: rest centre Y = target top Y + moved-object half-height
+    const ref = targetName.ref;
+    const refTopY = ref.restCenterY + 0.11;      // target top surface
+    const restY   = refTopY + 0.11;              // moved object centre at rest
+    target = { kind:'object', x: ref.x, z: ref.z, label:'the ' + ref.label, restY, ref };
+  } else {
+    target = (targetName==='shelf')
+      ? { kind:'shelf', x:SHELF.x, z:SHELF.z, label:SHELF.label, restY:SHELF.restY }
+      : { kind:'table', x:o.homeX, z:o.homeZ, label:'the table', restY:TABLE_REST_Y };
+  }
+  const placeTipY = target.restY + FINGER_REACH; // gripper tip above placed-object centre
   const trans = ikFeasible({x:target.x, y:SAFE_HEIGHT, z:target.z});
   const desc = ikFeasible({x:target.x, y:placeTipY, z:target.z});
   const ret = ikFeasible({x:target.x, y:placeTipY+0.30, z:target.z});
@@ -631,13 +677,23 @@ function startCommand(cmd){
   currentSteps = steps; stepIdx = 0; stepTime = 0;
   fromJoints = state.joints.slice(); fromGrip = gripVal(state.gripperOpen>=0.5);
   running = true;
+  updateDemoBtn();
   setStatus(currentSteps[0].label, 'busy');
 }
 function tryNext(){
   if (running) return;
-  if (commandQueue.length === 0){ return; }
+  if (commandQueue.length === 0){ updateDemoBtn(); return; }
   const cmd = commandQueue.shift();
-  if (cmd.action==='error'){ setStatus(cmd.message,'err'); tryNext(); return; }
+  if (cmd.action==='deferred'){
+    // parse at execution time, so pronouns ("it") resolve against the
+    // state left by the commands that ran before this one
+    const real = parseCommand(cmd.text, state);
+    if (real.action==='error'){ setStatus(real.message, 'err'); tryNext(); return; }
+    commandQueue.unshift(real);
+    tryNext();
+    return;
+  }
+  if (cmd.action==='error'){ setStatus(cmd.message, 'err'); tryNext(); return; }
   startCommand(cmd);
 }
 function enqueueCommand(cmd){
@@ -648,11 +704,13 @@ function enqueueCommand(cmd){
 function stopMotion(){
   commandQueue = [];
   currentSteps = []; stepIdx = 0; running = false;
+  updateDemoBtn();
   setStatus('Stopped', 'err');
 }
 function resetArm(){
   commandQueue = [];
   currentSteps = []; stepIdx = 0; running = false;
+  updateDemoBtn();
   // home + release in place
   if (state.held){ releaseInPlace(); state.held = null; }
   state.joints = HOME.slice(); state.gripperOpen = 1;
@@ -667,7 +725,7 @@ cmdInput.addEventListener('keydown', e=>{ if (e.key==='Enter') runFromInput(); }
 const CHIPS = [
   'Pick up the red cube and place it on the shelf',
   'Grab the blue cylinder',
-  'Move the green cube to the table',
+  'Stack the red cube on the green cube',
   'Place it on the shelf'
 ];
 const chipsEl = document.getElementById('chips');
@@ -686,6 +744,28 @@ OBJECTS.forEach(o=>{
 });
 document.getElementById('stop').addEventListener('click', stopMotion);
 document.getElementById('reset').addEventListener('click', resetArm);
+
+/* Demo button: fixed 5-command sequence through the existing queue.
+   Texts are enqueued deferred so each parses just before it runs
+   (the "Place it on the table" step needs the object held by the
+   previous "Grab the yellow sphere" step). */
+const DEMO_COMMANDS = [
+  'Stack the red cube on the green cube',
+  'Pick up the blue cylinder and place it on the shelf',
+  'Grab the yellow sphere',
+  'Place it on the table',
+  'Reset'
+];
+const demoBtn = document.getElementById('demo');
+function updateDemoBtn(){
+  demoBtn.disabled = running || commandQueue.length > 0;
+}
+demoBtn.addEventListener('click', ()=>{
+  if (running || commandQueue.length > 0) return; // ignore while anything runs
+  DEMO_COMMANDS.forEach(text=>{ commandQueue.push({action:'deferred', text}); });
+  tryNext();
+  updateDemoBtn();
+});
 
 function runFromInput(){ const t = cmdInput.value.trim(); if (t) runCommand(t); }
 function runCommand(text){
@@ -773,13 +853,26 @@ function runSelfTest(){
     ['take the yellow sphere', {action:'pick', object:'yellow-sphere'}],
     ['put the orange cylinder on the table', {action:'pickplace', object:'orange-cylinder', target:'table'}],
     ['pick up the purple banana', {action:'error'}],
-    ['fly to the moon', {action:'error'}]
+    ['fly to the moon', {action:'error'}],
+    // Stack grammar (new) — nothing held for these (a held target object
+    // is rejected by the parser, and these stack onto the red cube)
+    ['stack the red cube on the green cube', {action:'pickplace', object:'red-cube', targetKind:'object', targetRef:'green-cube'}, {}],
+    ['place the blue cylinder on the red cube', {action:'pickplace', object:'blue-cylinder', targetKind:'object', targetRef:'red-cube'}, {}],
+    ['place it on the green cube', {action:'place', object:'red-cube', targetKind:'object', targetRef:'green-cube'}],  // red cube held
+    ['stack the red cube on the purple banana', {action:'error'}]
   ];
-  cases.forEach(([input, exp])=>{
-    const cmd = parseCommand(input, stState);
+  cases.forEach(([input, exp, stateOverride])=>{
+    const cmd = parseCommand(input, stateOverride || stState);
     let ok = (cmd.action===exp.action);
     if (ok && exp.object && (!cmd.object || cmd.object.id!==exp.object)) ok=false;
-    if (ok && exp.target && cmd.target!==exp.target) ok=false;
+    // string target (shelf/table)
+    if (ok && exp.target){
+      if (typeof cmd.target !== 'string' || cmd.target !== exp.target) ok=false;
+    }
+    // object target {kind:'object', ref}
+    if (ok && exp.targetKind==='object'){
+      if (!cmd.target || cmd.target.kind!=='object' || !cmd.target.ref || cmd.target.ref.id!==exp.targetRef) ok=false;
+    }
     const detail = ok ? '' : ('got '+JSON.stringify({action:cmd.action,object:cmd.object&&cmd.object.id,target:cmd.target}));
     st(`parse: "${input}"`, ok, detail);
     if(!ok) allPass=false;
@@ -791,7 +884,9 @@ function runSelfTest(){
 
   const line = document.createElement('div');
   line.className = allPass?'ok':'bad';
-  line.textContent = allPass ? 'ALL SELF-TESTS PASSED' : 'SELF-TEST FAILED — see red lines';
+  line.textContent = allPass
+    ? `ALL SELF-TESTS PASSED (${selfTestLog.length} checks)`
+    : 'SELF-TEST FAILED — see red lines';
   selfTestEl.appendChild(line);
   console.log('[RoboArm] self-test', allPass?'PASSED':'FAILED', selfTestLog);
   window.__selfTest = { pass: allPass, log: selfTestLog };
@@ -846,6 +941,7 @@ requestAnimationFrame(tick);
 /* ============================================================= Public API (for headless verification) */
 window.RoboArm = {
   runCommand,
+  runDemo: ()=>demoBtn.click(),
   stop: stopMotion,
   reset: resetArm,
   getState: ()=>({
